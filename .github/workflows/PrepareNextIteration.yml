@@ -1,49 +1,59 @@
+# yamllint disable rule:line-length
+---
+# Opens a pull request that sets the version of the next development iteration
+# see https://github.com/SonarSource/ci-experience-lightkeeper/tree/master/github-actions/prepare-next-iteration
 name: Prepare Next Development Iteration
+run-name: Prepare next development iteration on ${{ github.ref_name }} (${{ inputs.increment }}${{ inputs.version && format(' {0}', inputs.version) || '' }})
 
 on:
   workflow_dispatch:
     inputs:
+      increment:
+        description: Version component to increase, or "custom" to set the version below
+        type: choice
+        options:
+          - minor
+          - patch
+          - major
+          - custom
+        default: minor
       version:
-        description: The new version (without -SNAPSHOT)
-        required: true
+        description: Only with "custom", the new version without -SNAPSHOT (e.g. 6.0.0)
+        type: string
+        required: false
+
+permissions: {}
 
 jobs:
-  Next-Iteration-Job:
-    name: Next Iteration Job
+  prepare-next-iteration:
+    name: Prepare next development iteration
     runs-on: github-ubuntu-latest-s
     permissions:
-      pull-requests: write
       contents: write
-
+      pull-requests: write
+      id-token: write # Vault: the lightkeeper-ro and release-automation tokens
     steps:
-
-      - name: Checkout Sources
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-
-      - name: Normalize Version
-        id: version
-        env:
-          VERSION: ${{ inputs.version }}
-        run: |
-          if [[ "$VERSION" =~ ^[0-9]+\.[0-9]+$ ]]; then
-            VERSION="${VERSION}.0"
-          fi
-          echo "full-version=${VERSION}-SNAPSHOT" >> $GITHUB_OUTPUT
-
-      - name: Update Version Number
-        run: |
-          mvn versions:set -DgenerateBackupPoms=false -DnewVersion="${{ steps.version.outputs.full-version }}"
-
-      - name: Create Pull Request
-        uses: SonarSource/release-github-actions/create-pull-request@v1
-        id: create-pr
+      - name: Get the token to read ci-experience-lightkeeper
+        id: secrets
+        uses: SonarSource/vault-action-wrapper@v3
         with:
-          commit-message: "Prepare next development iteration ${{ steps.version.outputs.full-version }}"
-          title: "Prepare next development iteration ${{ steps.version.outputs.full-version }}"
-          branch: gh-action/next-iteration
-          branch-suffix: timestamp
+          secrets: development/github/token/{REPO_OWNER_NAME_DASH}-lightkeeper-ro token | LIGHTKEEPER_TOKEN;
 
-      - name: Summary
-        run: |
-          echo "Generated ${{steps.create-pr.outputs.pull-request-url}}." >> $GITHUB_STEP_SUMMARY
-          echo "New version set to ${{ steps.version.outputs.full-version }}." >> $GITHUB_STEP_SUMMARY
+      - name: Checkout sources
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Checkout the action
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: SonarSource/ci-experience-lightkeeper
+          ref: master
+          path: .lightkeeper
+          token: ${{ fromJSON(steps.secrets.outputs.vault).LIGHTKEEPER_TOKEN }}
+          sparse-checkout: github-actions/prepare-next-iteration
+          persist-credentials: false
+
+      - name: Prepare next development iteration
+        uses: ./.lightkeeper/github-actions/prepare-next-iteration
+        with:
+          increment: ${{ inputs.increment }}
+          version: ${{ inputs.version }}
